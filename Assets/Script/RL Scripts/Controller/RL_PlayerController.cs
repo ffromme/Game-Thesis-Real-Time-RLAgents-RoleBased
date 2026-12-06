@@ -647,8 +647,14 @@ public class RL_PlayerController : MonoBehaviour
     {
         if (!CanTakeDamage()) return false;
 
+        float healthBefore = currentHealth;
         currentHealth = Mathf.Clamp(currentHealth - damageAmount, 0f, maxHealth);
         UpdateHealthBar();
+
+        // Catat HP yang benar-benar hilang, sebelum Die() memicu RaiseEpisodeResult (event sinkron).
+        float healthLost = healthBefore - currentHealth;
+        if (healthLost > 0f)
+            RL_EvalEvents.RaiseEnemyDealtDamage(healthLost);
 
         if (knockbackCallback != null)
         {

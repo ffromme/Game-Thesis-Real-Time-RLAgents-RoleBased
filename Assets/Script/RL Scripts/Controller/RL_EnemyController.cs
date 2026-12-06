@@ -455,7 +455,6 @@ public class RL_EnemyController : MonoBehaviour
             };
 
             rlPlayer.DamagePlayer(dmg, rlKnockback, transform.position);
-            RL_EvalEvents.RaiseEnemyDealtDamage(dmg);
             return true;
         }
 
