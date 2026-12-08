@@ -114247,6 +114247,8 @@ GameObject:
   - component: {fileID: 953872911}
   - component: {fileID: 953872910}
   - component: {fileID: 953872912}
+  - component: {fileID: 953872913}
+  - component: {fileID: 953872914}
   m_Layer: 0
   m_Name: RL_TrainingManager
   m_TagString: Untagged
@@ -114301,6 +114303,34 @@ MonoBehaviour:
   targetEpisodes: 50
   outputFolder: EvalResults
   autoFindAgents: 1
+--- !u!114 &953872913
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 953872909}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 0625375d45944839b412c22ea82784f0, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  activePreset: {fileID: 11400000, guid: 4e38fa6601c74fabaf1bf80e43760930, type: 2}
+--- !u!114 &953872914
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 953872909}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 22ab1c6e6ccb4ae3a36526e20e8678aa, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  lowHpFraction: 0.8
+  anomalySeconds: 2
+  timeoutStepsHint: 5000
 --- !u!1001 &963797673
 PrefabInstance:
   m_ObjectHideFlags: 0

@@ -1,0 +1,32 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a298d9c7bf5d4b1ca146fa51e861bc01, type: 3}
+  m_Name: PlayerStyle_Sensitivitas
+  m_EditorClassIdentifier: 
+  cellLabel: Sensitivitas
+  attackDamage: 60
+  stopDistance: 2
+  maxComboHits: 2
+  maxTargetCommitDuration: 3.5
+  postAttackManeuverChance: 0.6
+  postAttackManeuverDuration: 0.8
+  maneuverDashChance: 0.35
+  reactiveDashChance: 0.4
+  crowdDashEnabled: 1
+  crowdDashRadius: 3.2
+  crowdDashMinEnemies: 2
+  weaveAmplitudeMultiplier: 1
+  retargetCloserMargin: 1
+  closestTargetChance: 0.75
+  defensiveModeEnabled: 0
+  defensiveHpFraction: 0.8
+  defensiveKeepDistance: 3.2

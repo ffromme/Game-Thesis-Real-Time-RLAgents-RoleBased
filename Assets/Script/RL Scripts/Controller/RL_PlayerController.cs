@@ -57,6 +57,22 @@ public class RL_PlayerController : MonoBehaviour
     [SerializeField] private float postAttackManeuverDuration = 0.8f;
     [SerializeField] private float maxTargetCommitDuration = 3.5f;
 
+    [Header("Style Parameters (bawaan = preset Referensi; diisi RL_PlayerStylePreset bila ada)")]
+    [SerializeField] private float weaveAmplitudeMultiplier = 1.0f;
+    [SerializeField] private float retargetCloserMargin = 1.0f;
+    [SerializeField] private bool crowdDashEnabled = true;
+    [SerializeField] private float crowdDashRadius = 3.2f;
+    [SerializeField] private int crowdDashMinEnemies = 2;
+    [SerializeField] private float postAttackManeuverChance = 0.60f;
+    [SerializeField] private float maneuverDashChance = 0.35f;
+    [SerializeField] private float closestTargetChance = 0.75f;
+    [SerializeField] private float reactiveDashChance = 0.4f;
+
+    [Header("Defensive Mode (hanya preset HatiHati)")]
+    [SerializeField] private bool defensiveModeEnabled = false;
+    [SerializeField] private float defensiveHpFraction = 0.8f;
+    [SerializeField] private float defensiveKeepDistance = 3.2f;
+
     [Header("Obstacle & Wall Avoidance")]
     [SerializeField] private float wallDetectionRange = 2.0f;
     [SerializeField] private LayerMask obstacleLayers;
@@ -73,6 +89,20 @@ public class RL_PlayerController : MonoBehaviour
     public float CurrentHealth => currentHealth;
     public bool IsAlive => isAlive;
     public CombatTacticState CurrentState => currentState;
+
+    // Akses baca untuk log nilai efektif dan pencatat player_*.csv
+    public float MaxHealth => maxHealth;
+    public float AttackRange => attackRange;
+    public float AttackInterval => attackInterval;
+    public float AttackDamage => attackDamage;
+    public bool IsInvincible => isInvincible;
+    public bool IsDefensiveMode => defensiveActive;
+    public string DescribeStyle() =>
+        $"stopDistance={stopDistance}, maxComboHits={maxComboHits}, manuverChance={postAttackManeuverChance}, " +
+        $"manuverDur={postAttackManeuverDuration}, dashManuver={maneuverDashChance}, dashReaktif={reactiveDashChance}, " +
+        $"dashKerumunan={(crowdDashEnabled ? "on" : "off")}({crowdDashRadius}m,>={crowdDashMinEnemies}), " +
+        $"liuk x{weaveAmplitudeMultiplier}, retarget>{retargetCloserMargin}m, terdekat={closestTargetChance}, " +
+        $"commit={maxTargetCommitDuration}s, bertahan={(defensiveModeEnabled ? $"HP<={defensiveHpFraction:P0}/{defensiveKeepDistance}m" : "off")}";
 
     // Runtime state
     private float currentHealth;
@@ -95,6 +125,8 @@ public class RL_PlayerController : MonoBehaviour
     private float maneuverStartTime = 0f;
     private Vector3 currentManeuverVector = Vector3.zero;
     private float weaveSeed;
+    private bool defensiveActive = false;
+    private bool readyRaised = false;
 
     #region Unity Lifecycle
     private void Awake()
@@ -107,6 +139,9 @@ public class RL_PlayerController : MonoBehaviour
         characterController = GetComponent<CharacterController>();
         initialAttackRange = attackRange;
         weaveSeed = Random.Range(0f, 100f);
+
+        // Pemain dibuat ulang tiap episode: terapkan preset gaya aktif (bila ada) pada instance baru.
+        ApplyStylePreset(RL_PlayerStyleSelector.ActivePreset);
 
         if (obstacleLayers == 0)
         {
@@ -126,6 +161,17 @@ public class RL_PlayerController : MonoBehaviour
     private void FixedUpdate()
     {
         if (!isAlive) return;
+
+        // FixedUpdate pertama = sesudah Start() semua komponen pemain baru (nilai efektif sudah final).
+        if (!readyRaised)
+        {
+            readyRaised = true;
+            RL_EvalEvents.RaisePlayerReady(this);
+        }
+
+        // Mode bertahan HatiHati: aktif sekali HP <= ambang, bertahan sampai akhir episode.
+        if (defensiveModeEnabled && !defensiveActive && currentHealth <= maxHealth * defensiveHpFraction)
+            defensiveActive = true;
 
         if (enableDynamicMovement && currentState != CombatTacticState.Striking && currentState != CombatTacticState.EvasiveDashing)
         {
@@ -192,9 +238,11 @@ public class RL_PlayerController : MonoBehaviour
         float distToClosest = (closestEnemy != null) ? Vector3.Distance(transform.position, closestEnemy.position) : distToTarget;
 
         // Smart Obstacle Retargeting: If another enemy is physically closer or blocking the path, switch focus to them!
-        if (closestEnemy != null && closestEnemy != currentTarget && distToClosest < distToTarget - 1.0f)
+        if (closestEnemy != null && closestEnemy != currentTarget && distToClosest < distToTarget - retargetCloserMargin)
         {
+            Transform previousTarget = currentTarget;
             currentTarget = closestEnemy;
+            NoteTargetSwitch(previousTarget);
             distToTarget = distToClosest;
             targetAcquireTime = Time.time;
         }
@@ -211,7 +259,7 @@ public class RL_PlayerController : MonoBehaviour
         }
 
         // Proactive Dash: If surrounded by 2 or more close enemies, dash away into open space
-        if (Time.time - lastDashTime >= dashCooldown && enemies.Count > 1)
+        if (crowdDashEnabled && Time.time - lastDashTime >= dashCooldown && enemies.Count > 1)
         {
             int closeCount = 0;
             Vector3 crowdCentroid = Vector3.zero;
@@ -219,14 +267,14 @@ public class RL_PlayerController : MonoBehaviour
             {
                 if (e == null) continue;
                 float d = Vector3.Distance(transform.position, e.position);
-                if (d <= 3.2f)
+                if (d <= crowdDashRadius)
                 {
                     closeCount++;
                     crowdCentroid += e.position;
                 }
             }
 
-            if (closeCount >= 2)
+            if (closeCount >= crowdDashMinEnemies)
             {
                 crowdCentroid /= closeCount;
                 Vector3 escapeDir = (transform.position - crowdCentroid).normalized;
@@ -244,6 +292,10 @@ public class RL_PlayerController : MonoBehaviour
             return;
         }
 
+        // Mode bertahan (HatiHati): jaga jarak, masuk hanya saat serangan siap. Terpojok -> gerak Referensi di bawah.
+        if (defensiveActive && ExecuteDefensiveMovement(closestEnemy, distToTarget, distToClosest))
+            return;
+
         // Spacing and Movement toward target
         Vector3 dirToTarget = (currentTarget.position - transform.position).normalized;
         dirToTarget.y = 0;
@@ -255,7 +307,7 @@ public class RL_PlayerController : MonoBehaviour
         {
             // Curved organic approach: add subtle sinusoidal lateral weave
             Vector3 lateralDir = Vector3.Cross(Vector3.up, dirToTarget).normalized;
-            float weave = Mathf.Sin((Time.time + weaveSeed) * 3.5f) * 0.45f;
+            float weave = Mathf.Sin((Time.time + weaveSeed) * 3.5f) * 0.45f * weaveAmplitudeMultiplier;
             moveDir = (dirToTarget + lateralDir * weave).normalized;
             speed = chaseSpeed;
         }
@@ -269,7 +321,7 @@ public class RL_PlayerController : MonoBehaviour
         {
             // Sweet spot: hold ground facing enemy
             Vector3 lateralDir = Vector3.Cross(Vector3.up, dirToTarget).normalized;
-            float weave = Mathf.Sin((Time.time + weaveSeed) * 2.0f) * 0.3f;
+            float weave = Mathf.Sin((Time.time + weaveSeed) * 2.0f) * 0.3f * weaveAmplitudeMultiplier;
             moveDir = lateralDir * weave;
             speed = 1.0f;
         }
@@ -285,6 +337,84 @@ public class RL_PlayerController : MonoBehaviour
         moveDir.y = 0;
         ApplyMovementVelocity(moveDir.normalized * speed);
         UpdateAnimationMovement(speed > 0.5f && moveDir.sqrMagnitude > 0.01f);
+    }
+
+    /// <summary>
+    /// Mode bertahan HatiHati (HP <= defensiveHpFraction, sampai akhir episode).
+    /// Serangan siap -> masuk sampai attackRange (bukan stopDistance) lalu menyerang (oleh jalur strike di atas).
+    /// Serangan belum siap -> jaga jarak >= defensiveKeepDistance dari musuh terdekat dengan retreatSpeed.
+    /// Return false bila terpojok (dinding di arah mundur): pemanggil memakai gerak Referensi sampai keluar.
+    /// </summary>
+    private bool ExecuteDefensiveMovement(Transform closestEnemy, float distToTarget, float distToClosest)
+    {
+        if (currentTarget == null || closestEnemy == null) return false;
+
+        bool attackReady = attackEnabled && (Time.time - lastAttackTime >= attackInterval);
+        Vector3 moveDir;
+        float speed;
+
+        if (attackReady)
+        {
+            // Mendekat untuk menyerang; strike dipicu di awal ExecuteHuntingBehavior saat dalam attackRange.
+            Vector3 dirToTarget = (currentTarget.position - transform.position).normalized;
+            dirToTarget.y = 0;
+            if (distToTarget < minPersonalSpace)
+            {
+                moveDir = -dirToTarget;
+                speed = retreatSpeed;
+            }
+            else
+            {
+                Vector3 lateralDir = Vector3.Cross(Vector3.up, dirToTarget).normalized;
+                float weave = Mathf.Sin((Time.time + weaveSeed) * 3.5f) * 0.45f * weaveAmplitudeMultiplier;
+                moveDir = (dirToTarget + lateralDir * weave).normalized;
+                speed = chaseSpeed;
+            }
+        }
+        else if (distToClosest >= defensiveKeepDistance)
+        {
+            // Jarak jaga sudah tercapai: diam menghadap target.
+            ApplyMovementVelocity(Vector3.zero);
+            UpdateAnimationMovement(false);
+            return true;
+        }
+        else
+        {
+            Vector3 away = transform.position - closestEnemy.position;
+            away.y = 0;
+            away = away.sqrMagnitude > 0.0001f ? away.normalized : -transform.forward;
+
+            if (IsWallInDirection(away)) return false; // terpojok
+
+            moveDir = away;
+            speed = retreatSpeed;
+        }
+
+        Vector3 wallRepulsion = CalculateWallRepulsion();
+        if (wallRepulsion.sqrMagnitude > 0.01f)
+        {
+            moveDir = (moveDir * 0.6f + wallRepulsion * 1.4f).normalized;
+            speed = Mathf.Max(speed, chaseSpeed * 0.8f);
+        }
+
+        moveDir.y = 0;
+        ApplyMovementVelocity(moveDir.normalized * speed);
+        UpdateAnimationMovement(speed > 0.5f && moveDir.sqrMagnitude > 0.01f);
+        return true;
+    }
+
+    /// <summary>True bila ada dinding/rintangan (bukan musuh/pemain) dalam wallDetectionRange pada arah dir.</summary>
+    private bool IsWallInDirection(Vector3 dir)
+    {
+        Vector3 origin = transform.position + Vector3.up * 0.5f;
+        if (!Physics.Raycast(origin, dir, out RaycastHit hit, wallDetectionRange, obstacleLayers)) return false;
+
+        if (hit.collider.CompareTag("Enemy") || hit.collider.CompareTag("Player") ||
+            hit.collider.GetComponentInParent<RL_EnemyController>() != null ||
+            hit.collider.GetComponentInParent<RL_PlayerController>() != null)
+            return false;
+
+        return true;
     }
 
     /// <summary>
@@ -323,6 +453,7 @@ public class RL_PlayerController : MonoBehaviour
         currentState = CombatTacticState.Striking;
         lastAttackTime = Time.time;
         currentComboHits++;
+        RL_EvalEvents.RaisePlayerStyleEvent(RL_EvalEvents.PlayerStyleEvent.Attack);
 
         ApplyMovementVelocity(Vector3.zero);
         UpdateAnimationMovement(false);
@@ -357,7 +488,7 @@ public class RL_PlayerController : MonoBehaviour
         yield return new WaitForSeconds(0.14f);
 
         // --- POST-ATTACK TACTICAL DECISION ---
-        if (currentComboHits >= maxComboHits || Random.value < 0.60f)
+        if (currentComboHits >= maxComboHits || Random.value < postAttackManeuverChance)
         {
             currentComboHits = 0;
             DecidePostAttackManeuver(target, enemies);
@@ -379,7 +510,7 @@ public class RL_PlayerController : MonoBehaviour
 
         float roll = Random.value;
 
-        if (roll < 0.35f && Time.time - lastDashTime >= dashCooldown)
+        if (roll < maneuverDashChance && Time.time - lastDashTime >= dashCooldown)
         {
             // Option 1 (35%): Quick Evasive Dash away to open space
             StartCoroutine(ExecuteEvasiveDashRoutine(awayFromTarget));
@@ -397,6 +528,7 @@ public class RL_PlayerController : MonoBehaviour
     {
         currentState = CombatTacticState.EvasiveDashing;
         lastDashTime = Time.time;
+        RL_EvalEvents.RaisePlayerStyleEvent(RL_EvalEvents.PlayerStyleEvent.Dash);
 
         PlayParticleEffect(dashParticle);
         StartCoroutine(InvincibilityRoutine(dashDuration + 0.1f));
@@ -435,6 +567,8 @@ public class RL_PlayerController : MonoBehaviour
     /// </summary>
     private void SwitchToNewTarget(List<Transform> enemies)
     {
+        Transform previousTarget = currentTarget;
+
         if (enemies.Count == 0)
         {
             currentTarget = null;
@@ -459,6 +593,7 @@ public class RL_PlayerController : MonoBehaviour
         if (candidates.Count == 1)
         {
             currentTarget = candidates[0];
+            NoteTargetSwitch(previousTarget);
             targetAcquireTime = Time.time;
             currentComboHits = 0;
             return;
@@ -474,7 +609,7 @@ public class RL_PlayerController : MonoBehaviour
         // Weighted Selection: 75% Closest Threat, 25% Priority Vulnerable / Random
         float roll = Random.value;
 
-        if (roll < 0.75f)
+        if (roll < closestTargetChance)
         {
             // Closest Enemy among candidates
             currentTarget = GetClosestEnemy(otherTargets);
@@ -485,8 +620,17 @@ public class RL_PlayerController : MonoBehaviour
             currentTarget = GetPriorityVulnerableEnemy(otherTargets);
         }
 
+        NoteTargetSwitch(previousTarget);
         targetAcquireTime = Time.time;
         currentComboHits = 0;
+    }
+
+    /// <summary>Hitung ganti target: hanya bila target lama masih hidup dan berbeda dari target baru
+    /// (target lama mati bukan pilihan gaya).</summary>
+    private void NoteTargetSwitch(Transform previousTarget)
+    {
+        if (previousTarget != null && currentTarget != null && previousTarget != currentTarget && IsTargetValid(previousTarget))
+            RL_EvalEvents.RaisePlayerStyleEvent(RL_EvalEvents.PlayerStyleEvent.TargetSwitch);
     }
 
     private Transform GetClosestEnemy(List<Transform> list)
@@ -621,7 +765,11 @@ public class RL_PlayerController : MonoBehaviour
         var enemyController = enemy.GetComponentInParent<RL_EnemyController>();
         if (enemyController != null)
         {
+            int hpBefore = enemyController.enemyHP;
             enemyController.TakeDamage((int)attackDamage, transform.position);
+            // Hanya pukulan yang benar-benar mengurangi HP musuh (TakeDamage menolak musuh mati dan pukulan < 0,1 s).
+            if (enemyController.enemyHP < hpBefore)
+                RL_EvalEvents.RaisePlayerStyleEvent(RL_EvalEvents.PlayerStyleEvent.EnemyHit);
         }
     }
 
@@ -645,7 +793,12 @@ public class RL_PlayerController : MonoBehaviour
     #region Public Interface (100% Backwards Compatible)
     public bool DamagePlayer(float damageAmount, System.Func<bool> knockbackCallback = null, Vector3 hitPosition = default)
     {
-        if (!CanTakeDamage()) return false;
+        if (!CanTakeDamage())
+        {
+            if (isAlive) // hidup tetapi kebal: pukulan dibatalkan
+                RL_EvalEvents.RaisePlayerStyleEvent(RL_EvalEvents.PlayerStyleEvent.HitBlockedInvincible);
+            return false;
+        }
 
         float healthBefore = currentHealth;
         currentHealth = Mathf.Clamp(currentHealth - damageAmount, 0f, maxHealth);
@@ -654,7 +807,10 @@ public class RL_PlayerController : MonoBehaviour
         // Catat HP yang benar-benar hilang, sebelum Die() memicu RaiseEpisodeResult (event sinkron).
         float healthLost = healthBefore - currentHealth;
         if (healthLost > 0f)
+        {
             RL_EvalEvents.RaiseEnemyDealtDamage(healthLost);
+            RL_EvalEvents.RaisePlayerStyleEvent(RL_EvalEvents.PlayerStyleEvent.HitTaken);
+        }
 
         if (knockbackCallback != null)
         {
@@ -671,6 +827,33 @@ public class RL_PlayerController : MonoBehaviour
             Die();
             return true;
         }
+    }
+
+    /// <summary>
+    /// Terapkan preset gaya ke instance ini (dipanggil di Awake). Hanya field perilaku dan attackDamage;
+    /// stat dan kemampuan lain tidak disentuh. preset == null: pakai nilai field bawaan (Referensi).
+    /// </summary>
+    public void ApplyStylePreset(RL_PlayerStylePreset p)
+    {
+        if (p == null) return;
+
+        attackDamage = p.attackDamage;
+        stopDistance = p.stopDistance;
+        maxComboHits = p.maxComboHits;
+        maxTargetCommitDuration = p.maxTargetCommitDuration;
+        postAttackManeuverChance = p.postAttackManeuverChance;
+        postAttackManeuverDuration = p.postAttackManeuverDuration;
+        maneuverDashChance = p.maneuverDashChance;
+        reactiveDashChance = p.reactiveDashChance;
+        crowdDashEnabled = p.crowdDashEnabled;
+        crowdDashRadius = p.crowdDashRadius;
+        crowdDashMinEnemies = p.crowdDashMinEnemies;
+        weaveAmplitudeMultiplier = p.weaveAmplitudeMultiplier;
+        retargetCloserMargin = p.retargetCloserMargin;
+        closestTargetChance = p.closestTargetChance;
+        defensiveModeEnabled = p.defensiveModeEnabled;
+        defensiveHpFraction = p.defensiveHpFraction;
+        defensiveKeepDistance = p.defensiveKeepDistance;
     }
 
     public void SetAutoAttackEnabled(bool enabled)
@@ -738,7 +921,7 @@ public class RL_PlayerController : MonoBehaviour
         StartCoroutine(InvincibilityRoutine(invincibilityDuration));
 
         // Reactive Dash: 40% chance to dash away immediately upon taking a hit if dash is available
-        if (Time.time - lastDashTime >= dashCooldown && Random.value < 0.4f)
+        if (Time.time - lastDashTime >= dashCooldown && Random.value < reactiveDashChance)
         {
             Vector3 escapeDir = -transform.forward + transform.right * ((Random.value > 0.5f) ? 0.7f : -0.7f);
             escapeDir.y = 0;

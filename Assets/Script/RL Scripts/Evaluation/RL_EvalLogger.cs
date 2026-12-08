@@ -27,6 +27,8 @@ public class RL_EvalLogger : MonoBehaviour
     [SerializeField] private string runLabel = "HCA_Softmax_v3";
     [Tooltip("Target episodes before writing final comprehensive summary report")]
     [SerializeField] private int targetEpisodes = 50;
+    [Tooltip("Bila aktif, Play dihentikan (Editor) sesudah baris CSV episode ke-targetEpisodes ditulis. Bawaan mati.")]
+    [SerializeField] private bool stopPlayAtTarget = false;
     [SerializeField] private int maxStepsPerEpisode = 1000;
     [SerializeField] private string outputFolder = "EvalResults";
 
@@ -78,6 +80,23 @@ public class RL_EvalLogger : MonoBehaviour
     private List<EpisodeRecord> records = new List<EpisodeRecord>();
 
     #region Unity Lifecycle
+    private string fileTimestamp = string.Empty;
+
+    /// <summary>Label model + sel (mis. HCA_Softmax_50M_Agresif) untuk nama berkas keluaran.</summary>
+    public string FileLabel => string.IsNullOrEmpty(RL_PlayerStyleSelector.CellLabel)
+        ? runLabel
+        : $"{runLabel}_{RL_PlayerStyleSelector.CellLabel}";
+
+    /// <summary>Label model saja (tanpa sel), hasil auto-detect dari file ONNX.</summary>
+    public string RunLabel => runLabel;
+
+    /// <summary>Bagian nama berkas bersama: &lt;model&gt;_&lt;sel&gt;_&lt;timestamp&gt; (dipakai pencatat player_*.csv).</summary>
+    public string FileStem => $"{FileLabel}_{fileTimestamp}";
+
+    public string EvalCsvPath => evalCsvPath;
+
+    public int TargetEpisodes => targetEpisodes;
+
     private void Awake()
     {
         Instance = this;
@@ -143,8 +162,9 @@ public class RL_EvalLogger : MonoBehaviour
         TryAutoDetectModelName();
 
         string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
-        evalCsvPath = Path.Combine(baseDir, $"eval_{runLabel}_{timestamp}.csv");
-        metricsCsvPath = Path.Combine(baseDir, $"metrics_{runLabel}_{timestamp}.csv");
+        fileTimestamp = timestamp;
+        evalCsvPath = Path.Combine(baseDir, $"eval_{FileLabel}_{timestamp}.csv");
+        metricsCsvPath = Path.Combine(baseDir, $"metrics_{FileLabel}_{timestamp}.csv");
 
         File.WriteAllText(evalCsvPath, "Episode,DamageDealt,EnemyWon\n");
         File.WriteAllText(metricsCsvPath, "Episode,Outcome,DurationSeconds,Steps,DamageDealt,MeanEncirclementSpanDeg,MeanDistanceToPlayer\n");
@@ -166,12 +186,13 @@ public class RL_EvalLogger : MonoBehaviour
                     string baseDir = Path.Combine(Application.dataPath, "..", outputFolder);
                     baseDir = Path.GetFullPath(baseDir);
                     string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+                    fileTimestamp = timestamp;
 
                     if (File.Exists(evalCsvPath)) try { File.Delete(evalCsvPath); } catch {}
                     if (File.Exists(metricsCsvPath)) try { File.Delete(metricsCsvPath); } catch {}
 
-                    evalCsvPath = Path.Combine(baseDir, $"eval_{runLabel}_{timestamp}.csv");
-                    metricsCsvPath = Path.Combine(baseDir, $"metrics_{runLabel}_{timestamp}.csv");
+                    evalCsvPath = Path.Combine(baseDir, $"eval_{FileLabel}_{timestamp}.csv");
+                    metricsCsvPath = Path.Combine(baseDir, $"metrics_{FileLabel}_{timestamp}.csv");
 
                     File.WriteAllText(evalCsvPath, "Episode,DamageDealt,EnemyWon\n");
                     File.WriteAllText(metricsCsvPath, "Episode,Outcome,DurationSeconds,Steps,DamageDealt,MeanEncirclementSpanDeg,MeanDistanceToPlayer\n");
@@ -369,6 +390,15 @@ public class RL_EvalLogger : MonoBehaviour
             ExportHeatmaps();
         }
 
+#if UNITY_EDITOR
+        // Batas episode otomatis: berhenti sesudah baris CSV episode terakhir ditulis (opsi bawaan mati).
+        if (stopPlayAtTarget && episodeCount >= targetEpisodes)
+        {
+            Debug.Log($"[RL_EvalLogger] Target {targetEpisodes} episode tercapai, menghentikan Play.");
+            UnityEditor.EditorApplication.isPlaying = false;
+        }
+#endif
+
         BeginNewEpisode();
     }
     #endregion
@@ -424,9 +454,9 @@ public class RL_EvalLogger : MonoBehaviour
     private void ExportHeatmaps()
     {
         string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
-        ExportMatrixToCSV(playerDensity, Path.Combine(heatmapDir, $"heatmap_player_{runLabel}_{timestamp}.csv"));
-        ExportMatrixToCSV(enemyDensity, Path.Combine(heatmapDir, $"heatmap_enemies_{runLabel}_{timestamp}.csv"));
-        ExportPolarHistogramToCSV(polarAngleHistogram, Path.Combine(heatmapDir, $"heatmap_polar_angles_{runLabel}_{timestamp}.csv"));
+        ExportMatrixToCSV(playerDensity, Path.Combine(heatmapDir, $"heatmap_player_{FileLabel}_{timestamp}.csv"));
+        ExportMatrixToCSV(enemyDensity, Path.Combine(heatmapDir, $"heatmap_enemies_{FileLabel}_{timestamp}.csv"));
+        ExportPolarHistogramToCSV(polarAngleHistogram, Path.Combine(heatmapDir, $"heatmap_polar_angles_{FileLabel}_{timestamp}.csv"));
         Debug.Log($"[RL_EvalLogger] Exported Spatial Heatmap CSVs to {heatmapDir}");
     }
 

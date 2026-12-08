@@ -25,4 +25,28 @@ public static class RL_EvalEvents
     /// <summary>Panggil dari NormalEnemyAgent saat episode berakhir</summary>
     public static void RaiseEpisodeResult(bool enemyWon)
         => OnEpisodeResult?.Invoke(enemyWon);
+
+    // --- Pencatatan cek manipulasi gaya pemain (player_*.csv). Tidak mengubah event di atas. ---
+
+    /// <summary>Jenis kejadian bot pemain yang dihitung per episode.</summary>
+    public enum PlayerStyleEvent
+    {
+        Attack,               // serangan dimulai
+        EnemyHit,             // pukulan yang benar-benar mengurangi HP musuh
+        Dash,                 // dash (semua sebab)
+        TargetSwitch,         // ganti target (dari target lama ke target lain)
+        HitTaken,             // pukulan musuh yang mengurangi HP pemain
+        HitBlockedInvincible  // DamagePlayer saat pemain hidup tetapi kebal
+    }
+
+    public static event Action<PlayerStyleEvent> OnPlayerStyleEvent;
+
+    /// <summary>Dipanggil satu kali pada FixedUpdate pertama tiap instance pemain (sesudah semua Start).</summary>
+    public static event Action<RL_PlayerController> OnPlayerReady;
+
+    public static void RaisePlayerStyleEvent(PlayerStyleEvent e)
+        => OnPlayerStyleEvent?.Invoke(e);
+
+    public static void RaisePlayerReady(RL_PlayerController player)
+        => OnPlayerReady?.Invoke(player);
 }

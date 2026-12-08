@@ -1,0 +1,32 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a298d9c7bf5d4b1ca146fa51e861bc01, type: 3}
+  m_Name: PlayerStyle_Agresif
+  m_EditorClassIdentifier: 
+  cellLabel: Agresif
+  attackDamage: 30
+  stopDistance: 1.4
+  maxComboHits: 4
+  maxTargetCommitDuration: 7
+  postAttackManeuverChance: 0.15
+  postAttackManeuverDuration: 0.4
+  maneuverDashChance: 0.1
+  reactiveDashChance: 0.1
+  crowdDashEnabled: 0
+  crowdDashRadius: 3.2
+  crowdDashMinEnemies: 2
+  weaveAmplitudeMultiplier: 0.5
+  retargetCloserMargin: 1
+  closestTargetChance: 0.75
+  defensiveModeEnabled: 0
+  defensiveHpFraction: 0.8
+  defensiveKeepDistance: 3.2
