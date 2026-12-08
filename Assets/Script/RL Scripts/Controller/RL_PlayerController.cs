@@ -292,7 +292,7 @@ public class RL_PlayerController : MonoBehaviour
             return;
         }
 
-        // Mode bertahan (HatiHati): jaga jarak, masuk hanya saat serangan siap. Terpojok -> gerak Referensi di bawah.
+        // Mode bertahan (HatiHati): serangan siap -> gerak Referensi di bawah; belum siap -> jaga jarak. Terpojok -> gerak Referensi di bawah.
         if (defensiveActive && ExecuteDefensiveMovement(closestEnemy, distToTarget, distToClosest))
             return;
 
@@ -341,9 +341,9 @@ public class RL_PlayerController : MonoBehaviour
 
     /// <summary>
     /// Mode bertahan HatiHati (HP <= defensiveHpFraction, sampai akhir episode).
-    /// Serangan siap -> masuk sampai attackRange (bukan stopDistance) lalu menyerang (oleh jalur strike di atas).
+    /// Serangan siap -> return false: gerak Referensi (tidak masuk melewati stopDistance; strike dipicu bila musuh masuk jangkauan).
     /// Serangan belum siap -> jaga jarak >= defensiveKeepDistance dari musuh terdekat dengan retreatSpeed.
-    /// Return false bila terpojok (dinding di arah mundur): pemanggil memakai gerak Referensi sampai keluar.
+    /// Return false juga bila terpojok (dinding di arah mundur): pemanggil memakai gerak Referensi sampai keluar.
     /// </summary>
     private bool ExecuteDefensiveMovement(Transform closestEnemy, float distToTarget, float distToClosest)
     {
@@ -353,25 +353,10 @@ public class RL_PlayerController : MonoBehaviour
         Vector3 moveDir;
         float speed;
 
-        if (attackReady)
-        {
-            // Mendekat untuk menyerang; strike dipicu di awal ExecuteHuntingBehavior saat dalam attackRange.
-            Vector3 dirToTarget = (currentTarget.position - transform.position).normalized;
-            dirToTarget.y = 0;
-            if (distToTarget < minPersonalSpace)
-            {
-                moveDir = -dirToTarget;
-                speed = retreatSpeed;
-            }
-            else
-            {
-                Vector3 lateralDir = Vector3.Cross(Vector3.up, dirToTarget).normalized;
-                float weave = Mathf.Sin((Time.time + weaveSeed) * 3.5f) * 0.45f * weaveAmplitudeMultiplier;
-                moveDir = (dirToTarget + lateralDir * weave).normalized;
-                speed = chaseSpeed;
-            }
-        }
-        else if (distToClosest >= defensiveKeepDistance)
+        // Serangan siap: gerak Referensi (tidak masuk melewati stopDistance); serangan terjadi bila musuh masuk jangkauan.
+        if (attackReady) return false;
+
+        if (distToClosest >= defensiveKeepDistance)
         {
             // Jarak jaga sudah tercapai: diam menghadap target.
             ApplyMovementVelocity(Vector3.zero);

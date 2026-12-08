@@ -34,6 +34,8 @@ public class RL_EvalLogger : MonoBehaviour
 
     [Header("HUD Overlay")]
     [SerializeField] private bool showHUD = true;
+    [Tooltip("Bila dimatikan: HUD OnGUI dan cetak damage/ringkasan di Console tidak ditampilkan selama Play (uji buta). Isi CSV tidak berubah. Bawaan menyala.")]
+    [SerializeField] private bool showDamageInPlay = true;
     [SerializeField] private KeyCode toggleHUDKey = KeyCode.F3;
 
     [Header("Heatmap Grid Settings")]
@@ -382,7 +384,10 @@ public class RL_EvalLogger : MonoBehaviour
         string outcomeStr = enemyWon ? "EnemyWon" : "PlayerWon";
         File.AppendAllText(metricsCsvPath, Invariant($"{episodeCount},{outcomeStr},{duration:F2},{episodeStepCount},{currentEpisodeDamage:F2},{meanEncirclement:F1},{meanDist:F2}\n"));
 
-        Debug.Log($"[RL_EvalLogger] Ep {episodeCount} | {(enemyWon ? "VICTORY" : "DEFEAT")} | Dmg: {currentEpisodeDamage:F1} HP | TTK: {duration:F2}s ({episodeStepCount} steps) | Encirclement: {meanEncirclement:F1}°");
+        if (showDamageInPlay)
+            Debug.Log($"[RL_EvalLogger] Ep {episodeCount} | {(enemyWon ? "VICTORY" : "DEFEAT")} | Dmg: {currentEpisodeDamage:F1} HP | TTK: {duration:F2}s ({episodeStepCount} steps) | Encirclement: {meanEncirclement:F1}°");
+        else
+            Debug.Log($"[RL_EvalLogger] Ep {episodeCount} selesai (mode buta: damage tidak dicetak)");
 
         if (episodeCount >= targetEpisodes || episodeCount % 25 == 0)
         {
@@ -445,7 +450,7 @@ public class RL_EvalLogger : MonoBehaviour
         sb.AppendLine("===============================================================================");
 
         string summary = sb.ToString();
-        Debug.Log(summary);
+        if (showDamageInPlay) Debug.Log(summary);
 
         string summaryPath = evalCsvPath.Replace(".csv", "_summary.txt");
         File.WriteAllText(summaryPath, summary);
@@ -490,7 +495,7 @@ public class RL_EvalLogger : MonoBehaviour
     #region On-Screen GUI Overlay
     private void OnGUI()
     {
-        if (!showHUD) return;
+        if (!showHUD || !showDamageInPlay) return;
 
         float winRate = (episodeCount > 0) ? ((float)enemyWins / episodeCount * 100f) : 0f;
         float avgDamage = (episodeCount > 0) ? (totalDamageDealt / episodeCount) : 0f;
