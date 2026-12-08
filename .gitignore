@@ -77,3 +77,6 @@ Assets.zip
 *.pt
 **/run_logs/
 
+# Local evaluation outputs (existing tracked baseline files stay tracked)
+/EvalResults/
+
