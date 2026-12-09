@@ -581,7 +581,14 @@ def sha256_file(path):
 
 
 def git_blob(path):
-    """Sama dengan `git hash-object <path>` (tanpa filter)."""
+    """Sama dengan `git hash-object <path>`. Memanggil git (memakai filter akhir baris repo) bila ada;
+    bila tidak, hash byte mentah."""
+    try:
+        r = subprocess.run(["git", "hash-object", path], capture_output=True, text=True, timeout=20)
+        if r.returncode == 0 and len(r.stdout.strip()) == 40:
+            return r.stdout.strip()
+    except Exception:
+        pass
     with open(path, "rb") as fh:
         data = fh.read()
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
