@@ -301,7 +301,7 @@ def pilih_baris(manifest_sel, base, aturan=True):
         st = sum(r["dur"] for r in rows)
         info["steps_per_detik"] = sm / st if st > 0 else float("nan")
         info["baris_luar_toleransi"] = sum(1 for r in rows if r["steps_m"] >= 500 and not
-                                           (TOL_LO <= r["steps_m"] / r["dur"] <= TOL_HI))
+                                           (r["dur"] > 0 and TOL_LO <= r["steps_m"] / r["dur"] <= TOL_HI))
         if cek["dmg_gt150_tanpa_timeout"]:
             galat.append(f"Play {info['run_id']}: DamageDealt > 150 tanpa TimeoutSuspect = 1 di episode "
                          f"{cek['dmg_gt150_tanpa_timeout']} (tanda bug logger)")
@@ -341,11 +341,16 @@ class Himpunan:
         self.dur = np.array([r["dur"] for r in rows], float)
         self.won = np.array([r["won"] for r in rows], int)
         self.blok = np.array([r["blok"] for r in rows], int)
-        bad = [r for r in rows if not (r["dur"] > 0 and math.isfinite(r["dur"]))]
+        ok = np.array([bool(r["dur"] > 0 and math.isfinite(r["dur"])) for r in rows], dtype=bool)
+        # Baris sah bukan anomali dengan durasi <= 0 atau bukan angka = tanda bug logger (gagal teknis). Episode anomali
+        # berdurasi <= 0 hanya dikeluarkan dari laju per detik (syarat (d) dan deskriptif laju); tetap masuk yang lain.
+        bad = [r for r, o in zip(rows, ok) if not o and not r.get("anomali", False)]
         if bad:
-            raise GagalTeknis("DurationSeconds <= 0 atau bukan angka pada baris yang masuk analisis (laju per detik tidak "
+            raise GagalTeknis("DurationSeconds <= 0 atau bukan angka pada baris sah bukan anomali (laju per detik tidak "
                               "terdefinisi): " + ", ".join(f"{r['play']} episode {r['ep']}" for r in bad[:5]))
-        self.rate = self.dmg / self.dur
+        self.laju_ok = ok
+        self.n_tanpa_laju = int((~ok).sum())
+        self.rate = self.dmg[ok] / self.dur[ok]
 
     @property
     def n(self):
@@ -859,6 +864,10 @@ def analisis(manifest, base, tahap, aturan=True, meta=None, n_boot=BOOT_N, reps=
                           fx(float(kalah.mean()) if len(kalah) else float("nan"), 2), fx(float(h.rate.mean()), 3)])
         target += tabel(["Sel", "n", "Rerata", "Median", "SD", "Damage 0", "Damage 150", "EnemyWon [Wilson]",
                          "Durasi PlayerWon (s)", "Durasi EnemyWon (s)", "Laju damage/detik"], rows5) + [""]
+        # E.1(d): anomali berdurasi <= 0 dikeluarkan hanya dari laju (analisis sensitivitas); dilaporkan per sel
+        tl = [f"{s} {himp(s, mx if s != 'Sensitivitas' else (2 if aturan else 99), False).n_tanpa_laju}" for s in SELL if s in pilih]
+        target += ["Anomali berdurasi <= 0 yang dikeluarkan hanya dari laju per detik (syarat (d) dan kolom laju; analisis sensitivitas, "
+                   "per sel): " + ", ".join(tl) + ". Analisis utama: 0 (anomali sudah dikeluarkan seluruhnya).", ""]
 
         # 6. E.7 cek X: hanya baris utama Referensi, tidak bergantung pada sel gaya
         n1 = max(ref_s1.n, 2)

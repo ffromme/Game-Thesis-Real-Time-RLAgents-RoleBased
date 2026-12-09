@@ -715,17 +715,59 @@ class KelengkapanManifest(unittest.TestCase):
         res = g.pilih_baris([dict(sesi=1, **e)], self.d)
         self.assertIn("bukan angka", res["galat"][0])
 
-    def test_durasi_nol_di_analisis_sensitivitas_gagal_teknis(self):
+    def _agresif_dengan_baris_nol(self, anomali):
         sel = kumpul(self.d, [1, 2], self.kd, self.kt)
-        e0 = sel["Agresif"][0][1]
-        rows = [baris(1, 50.0, 20.0), baris(2, 50.0, 20.0), baris(3, 70.0, 0.0, won=1, spawns=1, steps=40, anomaly=1)]
-        rows += [baris(e, 60.0, 20.0) for e in range(4, 53)]
+        if anomali:      # EnemyWon, 0,00 s: anomali (durasi < 2 s); Steps >= 50 supaya bukan baris hantu
+            nol = baris(3, 70.0, 0.0, won=1, steps=60, anomaly=1)
+        else:            # PlayerWon, 0,00 s, Steps >= 50: baris sah bukan anomali dengan durasi 0 (bug logger)
+            nol = baris(3, 70.0, 0.0, won=0, steps=60, anomaly=0)
+        rows = [baris(1, 50.0, 20.0), baris(2, 50.0, 20.0), nol] + [baris(e, 60.0, 20.0) for e in range(4, 53)]
         sel["Agresif"][0] = (1, tulis_play(self.d, "NolDur", rows))
+        return sel
+
+    def test_anomali_durasi_nol_hanya_keluar_dari_laju(self):
+        sel = self._agresif_dengan_baris_nol(anomali=True)
+        teks, _, kep, _ = self.jalan(sel)               # analisis jalan, tidak gagal teknis
+        self.assertIn("Anomali berdurasi <= 0", teks)
+        self.assertIn("Agresif 1", teks)                # jumlah per sel tercetak (analisis sensitivitas)
+        self.assertIn("Referensi 0", teks)
+        self.assertIn("Analisis utama: 0", teks)
+        pilih = g.pilih_baris([dict(sesi=s, **e) for s, e in sel["Agresif"]], self.d)
+        ref = g.pilih_baris([dict(sesi=s, **e) for s, e in kumpul(self.d, [1, 2], self.kd, self.kt)["Referensi"]], self.d)
+        hs = g.buat_himpunan(pilih["terpakai"], 2, False)            # analisis sensitivitas: 100 baris, 1 anomali
+        hr = g.buat_himpunan(ref["terpakai"], 2, False)
+        self.assertEqual((hs.n, hs.n_tanpa_laju, len(hs.rate)), (100, 1, 99))
+        self.assertEqual(hr.n_tanpa_laju, 0)
+        c = g.kriteria_dasar(hr, hs)
+        # (a) sampai (c) memakai 100 baris, (d) memakai 99 baris
+        self.assertAlmostEqual(c["drop"], 1 - hs.dmg.mean() / hr.dmg.mean(), places=12)
+        self.assertAlmostEqual(c["delta"], cliff_naif(hr.dmg, hs.dmg), places=12)
+        self.assertAlmostEqual(c["delta_dur"], cliff_naif(hr.dur, hs.dur), places=12)
+        self.assertAlmostEqual(c["delta_rate"], cliff_naif(hr.rate, hs.rate), places=12)
+        self.assertEqual(len(hs.dur), 100)                           # rerata durasi (L_D) tetap 100 baris
+        self.assertAlmostEqual(hs.dur.mean(), hs.dur.sum() / 100, places=12)
+        # analisis utama membuang anomali itu seluruhnya
+        hu = g.buat_himpunan(pilih["terpakai"], 2, True)
+        self.assertEqual((hu.n, hu.n_tanpa_laju), (99, 0))
+
+    def test_baris_bukan_anomali_durasi_nol_tetap_gagal_teknis(self):
+        sel = self._agresif_dengan_baris_nol(anomali=False)
         with self.assertRaisesRegex(g.GagalTeknis, "DurationSeconds <= 0"):
             self.jalan(sel)
-        # Himpunan sendiri menolak durasi nol
         with self.assertRaises(g.GagalTeknis):
-            g.Himpunan([dict(dmg=1.0, dur=0.0, won=1, blok=1, play="P", ep=3)])
+            g.Himpunan([dict(dmg=1.0, dur=0.0, won=0, blok=1, play="P", ep=3)])
+        with self.assertRaises(g.GagalTeknis):
+            g.Himpunan([dict(dmg=1.0, dur=float("nan"), won=0, blok=1, play="P", ep=3)])
+        h = g.Himpunan([dict(dmg=1.0, dur=0.0, won=1, blok=1, play="P", ep=3, anomali=True),
+                        dict(dmg=2.0, dur=4.0, won=0, blok=1, play="P", ep=4)])
+        self.assertEqual((h.n, h.n_tanpa_laju, list(h.rate)), (2, 1, [0.5]))
+
+    def test_cek_teknis_tidak_membuka_jumlah_anomali_nol_durasi(self):
+        sel = self._agresif_dengan_baris_nol(anomali=True)
+        _, m = manifest(self.d, sel)
+        teks, galat = g.laporan_cek_teknis(m, self.d)
+        self.assertNotIn("Anomali", teks)
+        self.assertNotIn("anomali berdurasi", teks.lower())
 
 
 class SimulasiXLabelLanjutTahap2(unittest.TestCase):
