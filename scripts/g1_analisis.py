@@ -216,13 +216,22 @@ def baca_play(entry, base):
     info["sejajar"] = True
     rows = []
     for e, m, q in zip(ev, me, pl):
-        rows.append({
-            "ep": int(e["Episode"]), "dmg": float(e["DamageDealt"]), "won": int(e["EnemyWon"]),
-            "outcome": m["Outcome"], "dur": float(m["DurationSeconds"]), "steps_m": int(m["Steps"]),
-            "enc": _num(m["MeanEncirclementSpanDeg"]), "distp": _num(m["MeanDistanceToPlayer"]),
-            "pl": {k: (v if k == "Outcome" else _num(v)) for k, v in q.items()},
-            "sesi": entry["sesi"], "play": info["run_id"],
-        })
+        try:
+            row = {
+                "ep": int(e["Episode"]), "dmg": float(e["DamageDealt"]), "won": int(e["EnemyWon"]),
+                "outcome": m["Outcome"], "dur": float(m["DurationSeconds"]), "steps_m": int(m["Steps"]),
+                "enc": _num(m["MeanEncirclementSpanDeg"]), "distp": _num(m["MeanDistanceToPlayer"]),
+                "pl": {k: (v if k == "Outcome" else _num(v)) for k, v in q.items()},
+                "sesi": entry["sesi"], "play": info["run_id"],
+            }
+        except (KeyError, ValueError, TypeError) as exc:
+            raise GagalTeknis(f"Play {info['run_id']} episode {e.get('Episode')}: kolom hilang atau bukan angka ({exc!r})")
+        for kol in WAJIB_PLAYER:
+            v = row["pl"].get(kol)
+            if not isinstance(v, float):
+                raise GagalTeknis(f"Play {info['run_id']} episode {row['ep']}: kolom {kol} di player_*.csv kosong "
+                                  f"atau bukan angka ({v!r})")
+        rows.append(row)
     return rows, info
 
 
@@ -267,6 +276,7 @@ def tandai_play(rows):
     return cek
 
 
+WAJIB_PLAYER = ("Steps", "Spawns", "TimeoutSuspect", "AnomalyFlag", "DurationSeconds")
 ALASAN = ["episode_1_2", "hantu", "sesudah_hantu", "serap_timeout"]
 
 
@@ -331,8 +341,11 @@ class Himpunan:
         self.dur = np.array([r["dur"] for r in rows], float)
         self.won = np.array([r["won"] for r in rows], int)
         self.blok = np.array([r["blok"] for r in rows], int)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            self.rate = self.dmg / self.dur
+        bad = [r for r in rows if not (r["dur"] > 0 and math.isfinite(r["dur"]))]
+        if bad:
+            raise GagalTeknis("DurationSeconds <= 0 atau bukan angka pada baris yang masuk analisis (laju per detik tidak "
+                              "terdefinisi): " + ", ".join(f"{r['play']} episode {r['ep']}" for r in bad[:5]))
+        self.rate = self.dmg / self.dur
 
     @property
     def n(self):
@@ -468,14 +481,15 @@ def simulasi_x(pool_dmg, pool_dur, n1, r_list, reps=SIM_REPS):
             rd, rt = pool_dmg[ir], pool_dur[ir]
             sd, st = pool_dmg[is_] * (1.0 - r), pool_dur[is_]
             ok1, l1 = _lolos_x(rd[:n1], rt[:n1], sd[:n1], st[:n1])
-            if ok1:
-                c1 += 1
+            c1 += int(ok1)
+            c1l += int(ok1 and l1)
+            if ok1 and l1:
                 c2 += 1
-                c1l += int(l1)
-                c2l += int(l1)
+                c2l += 1
                 continue
+            # tahap 1 tidak lolos, atau lolos butir 1 tetapi berlabel kekuatan: tahap 2 dijalankan (E.5)
             ok2, l2 = _lolos_x(rd, rt, sd, st)
-            c2 += int(ok2)
+            c2 += 1 if ok1 else int(ok2)
             c2l += int(ok2 and l2)
         out[r] = {"tahap1": c1 / reps, "sampai_tahap2": c2 / reps,
                   "tahap1_label": c1l / reps, "sampai_tahap2_label": c2l / reps}
@@ -656,9 +670,41 @@ def laporan_cek_teknis(manifest, base):
 
 
 # ---------------------------------------------------------------- mode --analisis
+def periksa_manifest(manifest, base, tahap):
+    """Kelengkapan manifest (hanya bila aturan menyala). Tahap 1: kelima sel dengan sesi {1, 2}. Tahap 2: Referensi
+    dan 3 gaya dengan sesi {1, 2, 3, 4}, Sensitivitas {1, 2}. Satu CSV tidak boleh tercantum dua kali."""
+    perlu = {s: {1, 2} for s in SELL}
+    if tahap == 2:
+        for s in ["Referensi"] + GAYA:
+            perlu[s] = {1, 2, 3, 4}
+    galat, lihat = [], {}
+    sel = manifest.get("sel", {})
+    for s in sorted(set(sel) - set(SELL)):
+        galat.append(f"sel tidak dikenal di manifest: {s}")
+    for s, sesi_perlu in perlu.items():
+        if s not in sel:
+            galat.append(f"sel {s} tidak ada di manifest (tahap {tahap} mewajibkan sesi {sorted(sesi_perlu)})")
+            continue
+        ada = {e["sesi"] for e in sel[s]}
+        if ada != sesi_perlu:
+            galat.append(f"sel {s}: sesi di manifest {sorted(ada)}, tahap {tahap} mewajibkan {sorted(sesi_perlu)}")
+    for s, lst in sel.items():
+        for e in lst:
+            for k in ("eval", "metrics", "player"):
+                pth = e[k] if os.path.isabs(e[k]) else os.path.join(base, e[k])
+                key = os.path.normcase(os.path.realpath(pth))
+                if key in lihat:
+                    galat.append(f"berkas {k} tercantum dua kali di manifest: {s}/{e.get('run_id', '?')} dan {lihat[key]}")
+                lihat[key] = f"{s}/{e.get('run_id', '?')}"
+    if galat:
+        raise GagalTeknis("manifest tidak lengkap: " + "; ".join(galat))
+
+
 def analisis(manifest, base, tahap, aturan=True, meta=None, n_boot=BOOT_N, reps=SIM_REPS):
     """Kembalian (teks_utama, teks_tersegel_atau_None, keputusan, galat)."""
     meta = meta or {}
+    if aturan:
+        periksa_manifest(manifest, base, tahap)
     pilih = {s: pilih_baris(manifest["sel"][s], base, aturan) for s in SELL if s in manifest["sel"]}
     galat = [g for r in pilih.values() for g in r["galat"]]
     if aturan:
@@ -758,7 +804,7 @@ def analisis(manifest, base, tahap, aturan=True, meta=None, n_boot=BOOT_N, reps=
 
         target = L if prasyarat_ok else seg
         if not prasyarat_ok:
-            L += ["Prasyarat tidak lolos: bagian 4, 5 (sel gaya), pembahasan, dan keputusan mekanis tertulis di berkas "
+            L += ["Prasyarat tidak lolos: bagian 4, 5, 7 (cek manipulasi), 8, dan keputusan mekanis tertulis di berkas "
                   "tersegel dan tidak dibuka sampai peneliti memutuskan.", ""]
             sealed_any = True
             seg += [f"## Tahap {t}", ""]
@@ -827,11 +873,11 @@ def analisis(manifest, base, tahap, aturan=True, meta=None, n_boot=BOOT_N, reps=
 
         # 7. F cek manipulasi
         if gaya_ada:
-            L += [f"### 7. Cek manipulasi (Langkah F), tahap {t}", ""]
+            target += [f"### 7. Cek manipulasi (Langkah F), tahap {t}", ""]
             sens_rows = sens_h.rows if sens_h is not None else []
             for g in gaya_ada:
                 tab, fungsi = cek_manipulasi(ref_u.rows, himp(g, mx, True).rows, sens_rows, g)
-                L += [f"**{g}**", ""]
+                target += [f"**{g}**", ""]
                 rowsf = []
                 for x in tab:
                     if x.get("tak_ada_data"):
@@ -843,10 +889,10 @@ def analisis(manifest, base, tahap, aturan=True, meta=None, n_boot=BOOT_N, reps=
                                   fx(x["rerata_sens"]) + (f" (gab {fx(x['gab_sens'], 2)}/mnt)" if "gab_sens" in x else ""),
                                   fx(x.get("delta_arah_gaya", x["delta_gaya"])), fx(x.get("delta_arah_sens", x["delta_sens"])),
                                   x["label"]])
-                L += tabel(["Kolom", "Arah", "Rerata Referensi", "Rerata gaya", "Rerata Sensitivitas", "delta_arah gaya",
-                            "delta_arah Sensitivitas", "Label"], rowsf) + [""]
+                target += tabel(["Kolom", "Arah", "Rerata Referensi", "Rerata gaya", "Rerata Sensitivitas", "delta_arah gaya",
+                                 "delta_arah Sensitivitas", "Label"], rowsf) + [""]
                 if fungsi is not None:
-                    L += [f"Cek fungsi mode bertahan HatiHati (FracDefensiveMode > 0 di minimal satu episode): **{yt(fungsi)}**.", ""]
+                    target += [f"Cek fungsi mode bertahan HatiHati (FracDefensiveMode > 0 di minimal satu episode): **{yt(fungsi)}**.", ""]
 
             # 8. G pembahasan wajib
             lolos = [g for g in gaya_ada if res_u[g]["butir1"]]

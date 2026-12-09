@@ -596,6 +596,164 @@ class CekManipulasi(unittest.TestCase):
         self.assertEqual([x for x in tab if x["kolom"] == "Dashes"][0]["label"], "dilaporkan")
 
 
+# ---------------------------------------------------------------- kelengkapan manifest dan galat masukan
+class KelengkapanManifest(unittest.TestCase):
+    N_BOOT = 200
+    REPS = 10
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = self.tmp.name
+        self.kd = {"Agresif": K, "Lincah": K, "HatiHati": 1.0}
+        self.kt = {"Agresif": KDUR_M3, "Lincah": KDUR_KUAT, "HatiHati": 1.0}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def jalan(self, sel, tahap=1, aturan=True):
+        _, m = manifest(self.d, sel)
+        return g.analisis(m, self.d, tahap, aturan=aturan, n_boot=self.N_BOOT, reps=self.REPS)
+
+    def test_manifest_lengkap_tahap_1_dan_2_lolos(self):
+        self.jalan(kumpul(self.d, [1, 2], self.kd, self.kt), 1)
+        self.jalan(kumpul(self.d, [1, 2, 3, 4], self.kd, self.kt), 2)
+
+    def test_tanpa_sensitivitas_gagal_teknis(self):
+        sel = kumpul(self.d, [1, 2], self.kd, self.kt)
+        del sel["Sensitivitas"]
+        with self.assertRaisesRegex(g.GagalTeknis, "sel Sensitivitas tidak ada"):
+            self.jalan(sel)
+
+    def test_gaya_kurang_satu_sesi_gagal_teknis(self):
+        sel = kumpul(self.d, [1, 2], self.kd, self.kt)
+        sel["Lincah"] = sel["Lincah"][:1]
+        with self.assertRaisesRegex(g.GagalTeknis, "sel Lincah: sesi di manifest \\[1\\]"):
+            self.jalan(sel)
+
+    def test_tanpa_sensitivitas_dan_lincah_sesi_2_tidak_lanjut_g2(self):
+        # kasus yang dibuktikan audit: dulu menghasilkan "lanjut G2" tanpa gagal teknis
+        sel = kumpul(self.d, [1, 2], self.kd, self.kt)
+        del sel["Sensitivitas"]
+        sel["Lincah"] = sel["Lincah"][:1]
+        with self.assertRaises(g.GagalTeknis):
+            self.jalan(sel)
+
+    def test_tahap_2_wajib_empat_sesi_untuk_referensi_dan_gaya(self):
+        sel = kumpul(self.d, [1, 2, 3, 4], self.kd, self.kt)
+        sel["Referensi"] = sel["Referensi"][:3]
+        with self.assertRaisesRegex(g.GagalTeknis, "sel Referensi: sesi di manifest \\[1, 2, 3\\]"):
+            self.jalan(sel, tahap=2)
+        sel = kumpul(self.d, [1, 2, 3, 4], self.kd, self.kt)
+        sel["HatiHati"] = [x for x in sel["HatiHati"] if x[0] != 3]
+        with self.assertRaisesRegex(g.GagalTeknis, "sel HatiHati"):
+            self.jalan(sel, tahap=2)
+
+    def test_tahap_2_sensitivitas_harus_tepat_sesi_1_dan_2(self):
+        sel = kumpul(self.d, [1, 2, 3, 4], self.kd, self.kt)
+        sel["Sensitivitas"] = sel["Sensitivitas"][:1]
+        with self.assertRaisesRegex(g.GagalTeknis, "sel Sensitivitas"):
+            self.jalan(sel, tahap=2)
+
+    def test_tahap_1_dengan_manifest_tahap_2_ditolak(self):
+        with self.assertRaises(g.GagalTeknis):
+            self.jalan(kumpul(self.d, [1, 2, 3, 4], self.kd, self.kt), tahap=1)
+
+    def test_berkas_dua_kali_gagal_teknis(self):
+        sel = kumpul(self.d, [1, 2], self.kd, self.kt)
+        sel["Agresif"][1] = (2, dict(sel["Agresif"][0][1]))      # CSV sesi 1 dicantumkan lagi sebagai sesi 2
+        with self.assertRaisesRegex(g.GagalTeknis, "tercantum dua kali"):
+            self.jalan(sel)
+
+    def test_berkas_sama_di_dua_sel_gagal_teknis(self):
+        sel = kumpul(self.d, [1, 2], self.kd, self.kt)
+        sel["Lincah"][0] = (1, dict(sel["Agresif"][0][1]))
+        with self.assertRaisesRegex(g.GagalTeknis, "tercantum dua kali"):
+            self.jalan(sel)
+
+    def test_sel_tidak_dikenal(self):
+        sel = kumpul(self.d, [1, 2], self.kd, self.kt)
+        sel["Lain"] = sel["Agresif"]
+        with self.assertRaisesRegex(g.GagalTeknis, "sel tidak dikenal"):
+            self.jalan(sel)
+
+    def test_uji_tanpa_aturan_tidak_memeriksa_kelengkapan(self):
+        sel = kumpul(self.d, [1, 2], self.kd, self.kt)
+        sel = {k: sel[k] for k in ("Referensi", "Sensitivitas")}
+        teks, _, _, _ = self.jalan(sel, aturan=False)
+        self.assertIn("uji-tanpa-aturan", teks)
+
+    def test_prasyarat_gagal_memindahkan_cek_manipulasi_ke_berkas_tersegel(self):
+        sel = kumpul(self.d, [1, 2], self.kd, self.kt, ref_blok={1: 0.6})
+        teks, seg, _, _ = self.jalan(sel)
+        self.assertNotIn("Cek manipulasi", teks)
+        self.assertNotIn("Cek fungsi mode bertahan", teks)
+        self.assertIn("### 7. Cek manipulasi", seg)
+        self.assertIn("### 6. Cek X", teks)          # cek X hanya memakai Referensi: tetap di berkas utama
+
+    def test_nilai_kosong_spawns_atau_steps_pesan_jelas(self):
+        for kol_idx, nama in ((21, "Spawns"), (3, "Steps")):
+            e = tulis_play(self.d, f"K{nama}", [baris(i, 60.0, 20.0) for i in range(1, 8)])
+            with open(e["player"]) as fh:
+                lines = fh.read().splitlines()
+            cells = lines[4].split(",")
+            cells[kol_idx] = ""
+            lines[4] = ",".join(cells)
+            with open(e["player"], "w") as fh:
+                fh.write("\n".join(lines) + "\n")
+            res = g.pilih_baris([dict(sesi=1, **e)], self.d)
+            self.assertTrue(res["galat"], nama)
+            self.assertIn(f"kolom {nama}", res["galat"][0])
+            self.assertIn("kosong", res["galat"][0])
+
+    def test_kolom_bukan_angka_pesan_jelas(self):
+        e = tulis_play(self.d, "X", [baris(i, 60.0, 20.0) for i in range(1, 8)])
+        with open(e["eval"]) as fh:
+            lines = fh.read().splitlines()
+        lines[3] = "3,abc,0"
+        with open(e["eval"], "w") as fh:
+            fh.write("\n".join(lines) + "\n")
+        res = g.pilih_baris([dict(sesi=1, **e)], self.d)
+        self.assertIn("bukan angka", res["galat"][0])
+
+    def test_durasi_nol_di_analisis_sensitivitas_gagal_teknis(self):
+        sel = kumpul(self.d, [1, 2], self.kd, self.kt)
+        e0 = sel["Agresif"][0][1]
+        rows = [baris(1, 50.0, 20.0), baris(2, 50.0, 20.0), baris(3, 70.0, 0.0, won=1, spawns=1, steps=40, anomaly=1)]
+        rows += [baris(e, 60.0, 20.0) for e in range(4, 53)]
+        sel["Agresif"][0] = (1, tulis_play(self.d, "NolDur", rows))
+        with self.assertRaisesRegex(g.GagalTeknis, "DurationSeconds <= 0"):
+            self.jalan(sel)
+        # Himpunan sendiri menolak durasi nol
+        with self.assertRaises(g.GagalTeknis):
+            g.Himpunan([dict(dmg=1.0, dur=0.0, won=1, blok=1, play="P", ep=3)])
+
+
+class SimulasiXLabelLanjutTahap2(unittest.TestCase):
+    def test_label_kekuatan_di_tahap_1_lanjut_ke_tahap_2(self):
+        from unittest import mock
+        pool = np.arange(1.0, 41.0)
+        dur = np.full(40, 20.0)
+        # panggilan 1 (tahap 1): lolos butir tetapi berlabel kekuatan; panggilan 2 (tahap 2): lolos dan M3
+        with mock.patch.object(g, "_lolos_x", side_effect=[(True, False), (True, True)]) as m:
+            r = g.simulasi_x(pool, dur, 5, [0.35], reps=1)[0.35]
+        self.assertEqual(m.call_count, 2)
+        self.assertEqual((r["tahap1"], r["sampai_tahap2"]), (1.0, 1.0))
+        self.assertEqual((r["tahap1_label"], r["sampai_tahap2_label"]), (0.0, 1.0))
+        # lolos dan M3 di tahap 1: tidak ada tahap 2
+        with mock.patch.object(g, "_lolos_x", side_effect=[(True, True)]) as m:
+            r = g.simulasi_x(pool, dur, 5, [0.35], reps=1)[0.35]
+        self.assertEqual(m.call_count, 1)
+        self.assertEqual((r["tahap1_label"], r["sampai_tahap2_label"]), (1.0, 1.0))
+        # tahap 1 lolos tetapi kekuatan, tahap 2 tetap kekuatan: kolom label 0, kolom utama 1
+        with mock.patch.object(g, "_lolos_x", side_effect=[(True, False), (True, False)]):
+            r = g.simulasi_x(pool, dur, 5, [0.35], reps=1)[0.35]
+        self.assertEqual((r["sampai_tahap2"], r["sampai_tahap2_label"]), (1.0, 0.0))
+        # tahap 1 gagal, tahap 2 lolos: kolom utama dan label ikut tahap 2
+        with mock.patch.object(g, "_lolos_x", side_effect=[(False, False), (True, True)]):
+            r = g.simulasi_x(pool, dur, 5, [0.35], reps=1)[0.35]
+        self.assertEqual((r["tahap1"], r["sampai_tahap2"], r["sampai_tahap2_label"]), (0.0, 1.0, 1.0))
+
+
 # ---------------------------------------------------------------- CLI
 class AntarmukaBarisPerintah(unittest.TestCase):
     def test_kode_keluar_gagal_teknis(self):
