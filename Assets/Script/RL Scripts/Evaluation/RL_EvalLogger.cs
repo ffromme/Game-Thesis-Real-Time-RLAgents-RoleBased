@@ -172,6 +172,7 @@ public class RL_EvalLogger : MonoBehaviour
         File.WriteAllText(metricsCsvPath, "Episode,Outcome,DurationSeconds,Steps,DamageDealt,MeanEncirclementSpanDeg,MeanDistanceToPlayer\n");
 
         Debug.Log($"[RL_EvalLogger] Evaluation Logger Initialized for '{runLabel}'. Files:\n  - {evalCsvPath}\n  - {metricsCsvPath}");
+        Debug.Log($"[RL_EvalLogger] Pengaturan run: targetEpisodes={targetEpisodes} | stopPlayAtTarget={stopPlayAtTarget} | showDamageInPlay={showDamageInPlay}");
     }
 
     private void TryAutoDetectModelName()
