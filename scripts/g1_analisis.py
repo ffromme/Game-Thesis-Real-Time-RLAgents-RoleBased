@@ -783,7 +783,8 @@ def analisis(manifest, base, tahap, aturan=True, meta=None, n_boot=BOOT_N, reps=
                                   fx(r["delta_dur"]), fx(r["delta_rate"]),
                                   f"{yt(r['a'])}/{yt(r['signifikan'])}/{yt(r['c'])}/{yt(r['d_ok'])}", yt(r["butir1"]),
                                   fx(r["L"]), fx(r["L_D"]), fx(r["L_R"]),
-                                  (fx(r["rasio"]) + (f" [{fx(r['rasio_ik'][0])}, {fx(r['rasio_ik'][1])}]" if r["rasio_ik"] else "")),
+                                  (fx(r["rasio"]) + (f" [{fx(r['rasio_ik'][0])}, {fx(r['rasio_ik'][1])}]" if r["rasio_ik"] else "")
+                                   + (f" (replika L>0: {r['rasio_boot_n']})" if r["rasio_ik"] else "")),
                                   r["label"] if r["butir1"] else "-"])
                 target += [f"**{judul}**", ""] + tabel(
                     ["Gaya", "Penurunan [IK 95%]", "p MW", "Ambang Holm", "Signifikan", "Cliff delta", "Cohen d", "delta durasi",
@@ -819,8 +820,8 @@ def analisis(manifest, base, tahap, aturan=True, meta=None, n_boot=BOOT_N, reps=
         L += [f"### 6. Cek X (Langkah E.7), tahap {t}", "",
               f"Kumpulan resample: {ref_u.n} baris utama Referensi; n per lengan tahap 1 = {n1}, kumulatif tahap 2 = {2 * n1}; "
               f"seed {SEED}; {reps} ulangan; Holm paling ketat 0,0098.", ""]
-        L += tabel(["r", "Peluang lolos tahap 1", "Peluang lolos sampai tahap 2", "(tambahan) dengan syarat label, tahap 1",
-                    "(tambahan) dengan syarat label, sampai tahap 2"],
+        L += tabel(["r", "Peluang lolos tahap 1", "Peluang lolos sampai tahap 2", "(tambahan, bukan bagian E.7) dengan syarat label, tahap 1",
+                    "(tambahan, bukan bagian E.7) dengan syarat label, sampai tahap 2"],
                    [[f"{int(r * 100)}%", fx(v["tahap1"]), fx(v["sampai_tahap2"]), fx(v["tahap1_label"]),
                      fx(v["sampai_tahap2_label"])] for r, v in sim.items()]) + [""]
 
